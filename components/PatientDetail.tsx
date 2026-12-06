@@ -16,7 +16,7 @@ import { mutate } from "@/lib/api-client";
 import { APPLIANCE_OPTIONS, GOAL_LABELS, RECORD_OPTIONS, jawLabel } from "@/lib/constants";
 import type { ClinicUser } from "@/lib/db";
 import { formatDate, formatLong, formatMoney, todayISO } from "@/lib/format";
-import { BREAK_REASONS, PATIENT_TYPES, PAYMENT_METHODS, PROCEDURES, VISIT_JAWS, optionLabel, priceCode, procedureOf } from "@/lib/procedures";
+import { BREAK_REASONS, PATIENT_TYPES, PAYMENT_METHODS, PROCEDURES, VISIT_JAWS, optionLabel, priceCode, procedureOf, type ProcedureOption } from "@/lib/procedures";
 import { can, type Role } from "@/lib/permissions";
 import type { Patient, ProcedurePrice, Status, Visit } from "@/lib/types";
 
@@ -55,11 +55,13 @@ export function PatientDetail({
   role = "admin",
   doctors = [],
   prices = [],
+  procedures = PROCEDURES.map((item) => ({ ...item })),
 }: {
   patient: Patient;
   role?: Role;
   doctors?: ClinicUser[];
   prices?: ProcedurePrice[];
+  procedures?: ProcedureOption[];
 }) {
   const allow = {
     plan: can(role, "plan"),
@@ -391,7 +393,7 @@ export function PatientDetail({
         </div>
       ) : null}
 
-      {tab === "visits" && allow.visits ? <Visits patient={patient} prices={prices} onDone={() => router.refresh()} /> : null}
+      {tab === "visits" && allow.visits ? <Visits patient={patient} prices={prices} procedures={procedures} onDone={() => router.refresh()} /> : null}
       {tab === "images" && allow.images ? <ClinicalGallery patient={patient} onDone={() => router.refresh()} /> : null}
     </div>
   );
@@ -414,7 +416,7 @@ function carriedVisit(visits: Visit[]) {
   return visits.find((visit) => visit.patientType && visit.paymentMethod) ?? null;
 }
 
-function Visits({ patient, prices, onDone }: { patient: Patient; prices: ProcedurePrice[]; onDone: () => void }) {
+function Visits({ patient, prices, procedures, onDone }: { patient: Patient; prices: ProcedurePrice[]; procedures: ProcedureOption[]; onDone: () => void }) {
   const carried = carriedVisit(patient.visits);
   const [visitDate, setVisitDate] = useState(todayISO());
   const [nextVisit, setNextVisit] = useState("");
@@ -428,9 +430,9 @@ function Visits({ patient, prices, onDone }: { patient: Patient; prices: Procedu
   const [editingId, setEditingId] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const procedure = procedureOf(procedureCode);
+  const procedure = procedureOf(procedureCode, procedures);
   const broken = Math.max(0, Math.floor(Number(brokenBrackets) || 0));
-  const selectedPrice = priceCode(procedureCode, jaw);
+  const selectedPrice = priceCode(procedureCode, jaw, procedures);
   const due = prices.find((item) => item.code === selectedPrice)?.price ?? 0;
 
   function reset(keepContract = true) {
@@ -519,10 +521,10 @@ function Visits({ patient, prices, onDone }: { patient: Patient; prices: Procedu
             required
             onChange={(value) => {
               setProcedureCode(value);
-              if (!procedureOf(value)?.jaw) setJaw("");
+              if (!procedureOf(value, procedures)?.jaw) setJaw("");
             }}
             placeholder="اختاري الإجراء"
-            options={PROCEDURES}
+            options={procedures}
           />
         </Field>
         {procedure?.jaw ? (
@@ -586,7 +588,7 @@ function Visits({ patient, prices, onDone }: { patient: Patient; prices: Procedu
                   <td className="px-4 py-3">{optionLabel(PATIENT_TYPES, visit.patientType) || "—"}</td>
                   <td className="px-4 py-3">{optionLabel(PAYMENT_METHODS, visit.paymentMethod) || "—"}</td>
                   <td className="px-4 py-3">
-                    {optionLabel(PROCEDURES, visit.procedureCode) || visit.procedures || "—"}
+                    {optionLabel(procedures, visit.procedureCode) || visit.procedures || "—"}
                     {visit.jaw ? <p className="mt-1 text-xs text-slate-500">{optionLabel(VISIT_JAWS, visit.jaw)}</p> : null}
                     {visit.brokenBrackets > 0 ? (
                       <p className="mt-1 text-xs text-slate-500">براكت مكسور: {visit.brokenBrackets} · {optionLabel(BREAK_REASONS, visit.breakReason) || "—"}</p>

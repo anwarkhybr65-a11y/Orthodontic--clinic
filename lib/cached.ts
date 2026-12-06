@@ -24,6 +24,7 @@ import {
   getAdminDayReport as loadAdminDayReport,
   listClosedDays as loadClosedDays,
   listProcedurePrices as loadProcedurePrices,
+  listClinicProcedures as loadClinicProcedures,
   listUsers as loadUsers,
 } from "@/lib/db";
 import { todayISO } from "@/lib/format";
@@ -64,6 +65,7 @@ const dailyVisits = remember("daily-visits", async (day: string, key: string) =>
   return loadDailyVisits(scopeFromKey(key));
 });
 const procedurePrices = remember("procedure-prices", async () => loadProcedurePrices());
+const clinicProcedures = remember("clinic-procedures", async () => loadClinicProcedures());
 const reconciliation = remember("reconciliation", async (day: string) => {
   void day;
   return loadReconciliation();
@@ -134,6 +136,10 @@ export function listDailyVisits(scope?: PatientScope) {
 
 export function listProcedurePrices() {
   return procedurePrices();
+}
+
+export function listClinicProcedures() {
+  return clinicProcedures();
 }
 
 export function listReconciliation() {

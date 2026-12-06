@@ -43,7 +43,7 @@ import type {
   FollowupNotice,
   ProcedurePrice,
 } from "@/lib/types";
-import { BREAK_REASONS, PATIENT_TYPES, PAYMENT_METHODS, VISIT_JAWS, priceCatalog, priceCode, procedureOf } from "@/lib/procedures";
+import { BREAK_REASONS, PATIENT_TYPES, PAYMENT_METHODS, PROCEDURES, VISIT_JAWS, priceCatalog, priceCode, procedureOf, type ProcedureOption } from "@/lib/procedures";
 
 type Row = Record<string, unknown>;
 type Executor = Client | Transaction;
@@ -411,6 +411,21 @@ async function migrate(db: Sql) {
       code TEXT PRIMARY KEY,
       price REAL NOT NULL DEFAULT 0
     );`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS clinic_procedures (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      needs_jaw INTEGER NOT NULL DEFAULT 0,
+      needs_notes INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );`);
+  for (const [index, item] of PROCEDURES.entries()) {
+    await db
+      .prepare(
+        `INSERT INTO clinic_procedures (id, label, needs_jaw, needs_notes, sort_order)
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+      )
+      .run(item.id, item.label, item.jaw ? 1 : 0, item.notes ? 1 : 0, index);
+  }
   for (const item of priceCatalog()) {
     await db.prepare(`INSERT INTO procedure_prices (code, price) VALUES (?, 0) ON CONFLICT(code) DO NOTHING`).run(item.code);
   }
@@ -1066,13 +1081,14 @@ async function pricedVisit(input: VisitInput) {
   if (!visitDate) throw new ClinicError("تاريخ الزيارة مطلوب");
   if (!knownId(PATIENT_TYPES, patientType)) throw new ClinicError("اختاري نوع المريض");
   if (!knownId(PAYMENT_METHODS, paymentMethod)) throw new ClinicError("اختاري طريقة الدفع");
-  const procedure = procedureOf(procedureCode);
+  const procedures = await listClinicProcedures();
+  const procedure = procedureOf(procedureCode, procedures);
   if (!procedure) throw new ClinicError("اختاري الإجراء");
   if (procedure.notes && !notes) throw new ClinicError("اكتبي الملاحظات قبل الحفظ");
   if (procedure.jaw && !knownId(VISIT_JAWS, jaw)) throw new ClinicError("حددي فك واحد أو فكين");
   if (!procedure.jaw && jaw) throw new ClinicError("هذا الإجراء لا يحتاج تحديد الفك");
   if (brokenBrackets > 0 && !knownId(BREAK_REASONS, breakReason)) throw new ClinicError("حددي سبب كسر البراكت");
-  const priceRow = one(await (await getDb()).prepare(`SELECT price FROM procedure_prices WHERE code = ?`).get(priceCode(procedureCode, jaw)));
+  const priceRow = one(await (await getDb()).prepare(`SELECT price FROM procedure_prices WHERE code = ?`).get(priceCode(procedureCode, jaw, procedures)));
   const procedureDue = money(amountOf(priceRow?.price));
   const paid = paymentMethod === "installments" ? undefined : null;
   return {
@@ -1803,15 +1819,63 @@ export async function listTodayAttendance(scope?: PatientScope){
   }));
 }
 
+export async function listClinicProcedures(): Promise<ProcedureOption[]> {
+  const rows = many(
+    await (await getDb())
+      .prepare(`SELECT id, label, needs_jaw, needs_notes FROM clinic_procedures ORDER BY sort_order ASC, label ASC`)
+      .all(),
+  );
+  if (rows.length === 0) return PROCEDURES.map((item) => ({ ...item }));
+  return rows.map((row) => ({
+    id: str(row, "id"),
+    label: str(row, "label"),
+    jaw: flag(row.needs_jaw),
+    notes: flag(row.needs_notes),
+  }));
+}
+
+export async function addClinicProcedure(input: {
+  label?: string;
+  jaw?: boolean;
+  notes?: boolean;
+  price?: number;
+  priceOne?: number;
+  priceBoth?: number;
+}) {
+  const label = clip(input.label ?? "", 80);
+  if (!label) throw new ClinicError("اكتبي اسم الإجراء");
+  const procedures = await listClinicProcedures();
+  if (procedures.some((item) => item.label === label)) throw new ClinicError("هذا الإجراء موجود مسبقاً");
+  const id = `p${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const jaw = Boolean(input.jaw);
+  const notes = Boolean(input.notes);
+  const db = await getDb();
+  await db
+    .prepare(`INSERT INTO clinic_procedures (id, label, needs_jaw, needs_notes, sort_order) VALUES (?, ?, ?, ?, ?)`)
+    .run(id, label, jaw ? 1 : 0, notes ? 1 : 0, procedures.length);
+  const prices = jaw
+    ? [
+        { code: `${id}:one`, price: Math.max(0, amountOf(input.priceOne)) },
+        { code: `${id}:both`, price: Math.max(0, amountOf(input.priceBoth)) },
+      ]
+    : [{ code: id, price: Math.max(0, amountOf(input.price)) }];
+  for (const item of prices) {
+    await db.prepare(`INSERT INTO procedure_prices (code, price) VALUES (?, ?) ON CONFLICT(code) DO UPDATE SET price = excluded.price`).run(item.code, item.price);
+  }
+  changed();
+  return id;
+}
+
 export async function listProcedurePrices(): Promise<ProcedurePrice[]> {
+  const catalog = priceCatalog(await listClinicProcedures());
   const rows = many(await (await getDb()).prepare(`SELECT code, price FROM procedure_prices`).all());
   const saved = new Map(rows.map((row) => [str(row, "code"), amountOf(row.price)]));
-  return priceCatalog().map((item) => ({ code: item.code, price: saved.get(item.code) ?? 0 }));
+  return catalog.map((item) => ({ code: item.code, price: saved.get(item.code) ?? 0 }));
 }
 
 export async function saveProcedurePrices(prices: ProcedurePrice[]) {
   const db = await getDb();
-  for (const item of priceCatalog()) {
+  for (const item of priceCatalog(await listClinicProcedures())) {
     const incoming = prices.find((price) => price.code === item.code);
     const price = Math.max(0, amountOf(incoming?.price));
     await db.prepare(`INSERT INTO procedure_prices (code, price) VALUES (?, ?) ON CONFLICT(code) DO UPDATE SET price = excluded.price`).run(item.code, price);

@@ -31,18 +31,23 @@ export const BREAK_REASONS = [
   { id: "clinic", label: "من العياده" },
 ] as const;
 
-export type ProcedureCode = (typeof PROCEDURES)[number]["id"];
+export type ProcedureOption = {
+  id: string;
+  label: string;
+  jaw: boolean;
+  notes: boolean;
+};
 
 export function optionLabel(list: readonly { id: string; label: string }[], id: string) {
   return list.find((item) => item.id === id)?.label ?? "";
 }
 
-export function procedureOf(id: string) {
-  return PROCEDURES.find((item) => item.id === id);
+export function procedureOf(id: string, list: readonly ProcedureOption[] = PROCEDURES) {
+  return list.find((item) => item.id === id);
 }
 
-export function priceCatalog() {
-  return PROCEDURES.flatMap((item) =>
+export function priceCatalog(list: readonly ProcedureOption[] = PROCEDURES) {
+  return list.flatMap((item) =>
     item.jaw
       ? [
           { code: `${item.id}:one`, label: `${item.label} — فك واحد` },
@@ -52,8 +57,8 @@ export function priceCatalog() {
   );
 }
 
-export function priceCode(procedureId: string, jaw = "") {
-  const procedure = procedureOf(procedureId);
+export function priceCode(procedureId: string, jaw = "", list: readonly ProcedureOption[] = PROCEDURES) {
+  const procedure = procedureOf(procedureId, list);
   if (!procedure) return "";
   if (!procedure.jaw) return procedure.id;
   return jaw === "one" || jaw === "both" ? `${procedure.id}:${jaw}` : "";

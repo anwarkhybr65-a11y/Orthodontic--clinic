@@ -4,7 +4,7 @@ import { BackLink } from "@/components/BackLink";
 import { FollowupSender } from "@/components/FollowupSender";
 import { PatientDetail } from "@/components/PatientDetail";
 import { PlanDocument } from "@/components/PlanDocument";
-import { getPatient, listDoctors, listProcedurePrices } from "@/lib/cached";
+import { getPatient, listClinicProcedures, listDoctors, listProcedurePrices } from "@/lib/cached";
 import { assertPatient, requireUser } from "@/lib/guard";
 import { can } from "@/lib/permissions";
 import { ClinicError } from "@/lib/errors";
@@ -18,6 +18,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const doctorsPromise = user.role === "admin" ? listDoctors() : Promise.resolve([]);
   const pricesPromise = listProcedurePrices();
+  const proceduresPromise = listClinicProcedures();
   const patient = await getPatient(id);
   if (!patient) notFound();
   if (user.role !== "customer_service" && user.role !== "reception") {
@@ -70,7 +71,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
     );
   }
 
-  return <PatientDetail patient={patient} role={user.role} doctors={await doctorsPromise} prices={await pricesPromise} />;
+  return <PatientDetail patient={patient} role={user.role} doctors={await doctorsPromise} prices={await pricesPromise} procedures={await proceduresPromise} />;
 }
 
 function Item({ label, value }: { label: string; value: string }) {
